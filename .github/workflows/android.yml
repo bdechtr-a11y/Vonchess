@@ -1,0 +1,248 @@
+
+name: Build VonChess APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android
+        uses: android-actions/setup-android@v3
+
+      - name: Create project
+        shell: bash
+        run: |
+          mkdir -p app/src/main/java/com/vonon/vonchess
+          mkdir -p app/src/main/res/values
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "VonChess"
+          include(":app")
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.vonon.vonchess'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.vonon.vonchess'
+                  minSdk 23
+                  targetSdk 35
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <resources>
+              <style name="AppTheme"
+                  parent="@android:style/Theme.Material.NoActionBar">
+                  <item name="android:colorAccent">#A78BFA</item>
+                  <item name="android:statusBarColor">#090B12</item>
+                  <item name="android:navigationBarColor">#090B12</item>
+              </style>
+          </resources>
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:theme="@style/AppTheme"
+                  android:label="VonChess">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/vonon/vonchess/MainActivity.java <<'EOF'
+          package com.vonon.vonchess;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.graphics.Color;
+          import android.view.Gravity;
+          import android.widget.*;
+          import android.graphics.Typeface;
+
+          public class MainActivity extends Activity {
+              int white = 600, black = 600;
+              boolean running = false;
+              boolean whiteTurn = true;
+              TextView w, b, status;
+              HandlerTimer timer;
+
+              android.os.Handler handler = new android.os.Handler();
+              Runnable tick = new Runnable() {
+                  public void run() {
+                      if (!running) return;
+                      if (whiteTurn) white--;
+                      else black--;
+                      update();
+                      if (white > 0 && black > 0)
+                          handler.postDelayed(this, 1000);
+                      else {
+                          running = false;
+                          status.setText("Время закончилось!");
+                      }
+                  }
+              };
+
+              String fmt(int n) {
+                  n = Math.max(0, n);
+                  return String.format("%02d:%02d", n / 60, n % 60);
+              }
+
+              void update() {
+                  w.setText("♔ БЕЛЫЕ\\n" + fmt(white));
+                  b.setText("♚ ЧЁРНЫЕ\\n" + fmt(black));
+              }
+
+              TextView text(String s, int size) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(size);
+                  t.setTextColor(Color.WHITE);
+                  t.setGravity(Gravity.CENTER);
+                  return t;
+              }
+
+              Button button(String s, Runnable r) {
+                  Button v = new Button(this);
+                  v.setText(s);
+                  v.setOnClickListener(x -> r.run());
+                  return v;
+              }
+
+              @Override
+              public void onCreate(Bundle state) {
+                  super.onCreate(state);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(1);
+                  root.setPadding(16, 20, 16, 16);
+                  root.setBackgroundColor(Color.rgb(9,11,18));
+
+                  TextView title = text("♟ VONCHESS", 27);
+                  title.setTypeface(null, Typeface.BOLD);
+                  root.addView(title);
+
+                  w = text("", 25);
+                  b = text("", 25);
+                  w.setBackgroundColor(0xff252d40);
+                  b.setBackgroundColor(0xff252d40);
+                  root.addView(w, new LinearLayout.LayoutParams(-1, 100));
+                  root.addView(b, new LinearLayout.LayoutParams(-1, 100));
+
+                  LinearLayout controls = new LinearLayout(this);
+                  controls.addView(button("СТАРТ", () -> {
+                      if (!running) {
+                          running = true;
+                          handler.post(tick);
+                      }
+                  }), new LinearLayout.LayoutParams(0, -2, 1));
+                  controls.addView(button("ПАУЗА", () -> {
+                      running = false;
+                      handler.removeCallbacks(tick);
+                  }), new LinearLayout.LayoutParams(0, -2, 1));
+                  controls.addView(button("СБРОС", () -> {
+                      running = false;
+                      handler.removeCallbacks(tick);
+                      white = black = 600;
+                      whiteTurn = true;
+                      update();
+                  }), new LinearLayout.LayoutParams(0, -2, 1));
+                  root.addView(controls);
+
+                  root.addView(button("ХОД БЕЛЫХ", () -> {
+                      whiteTurn = false;
+                      update();
+                  }));
+                  root.addView(button("ХОД ЧЁРНЫХ", () -> {
+                      whiteTurn = true;
+                      update();
+                  }));
+
+                  status = text("Шахматные часы готовы", 18);
+                  root.addView(status);
+
+                  TextView info = text(
+                      "VONCHESS\\n\\nШахматные часы и тренировочный режим.\\n\\nАнализ Stockfish и распознавание доски будут добавлены отдельным модулем.",
+                      16
+                  );
+                  root.addView(info);
+
+                  setContentView(root);
+                  update();
+              }
+
+              class HandlerTimer {}
+          }
+          EOF
+
+          mv app/src/main/java/com/vonon/vonchess/MainActivity.java \
+             app/src/main/java/com/vonon/vonchess/MainActivity.java.tmp
+          sed -i 's/class MainActivity extends Activity/class MainActivity extends Activity/' \
+             app/src/main/java/com/vonon/vonchess/MainActivity.java.tmp
+          mv app/src/main/java/com/vonon/vonchess/MainActivity.java.tmp \
+             app/src/main/java/com/vonon/vonchess/MainActivity.java
+
+      - name: Build APK
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VonChess-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
